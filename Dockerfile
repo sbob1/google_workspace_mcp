@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.13-slim
 
 WORKDIR /app
 
@@ -44,6 +44,10 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
 # Set environment variables for Python startup args
 ENV TOOL_TIER=""
 ENV TOOLS=""
+
+# Return freed blocks of 128 KiB and larger to the OS; glibc otherwise raises
+# this threshold at runtime and keeps them, so resident memory only grows.
+ENV MALLOC_MMAP_THRESHOLD_=131072
 
 # Use entrypoint for the base command and CMD for args
 ENTRYPOINT ["/bin/sh", "-c"]

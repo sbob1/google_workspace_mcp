@@ -11,7 +11,8 @@ permissions:
 jobs:
   check-maintainer-edits:
     runs-on: ubuntu-latest
-    if: github.event.pull_request.head.repo.fork == true || github.event.pull_request.head.repo.full_name != github.repository
+    # Only enforce in upstream; in this fork every PR head is a fork repo, so the check always fails.
+    if: github.repository == 'taylorwilsdon/google_workspace_mcp' && (github.event.pull_request.head.repo.fork == true || github.event.pull_request.head.repo.full_name != github.repository)
 
     steps:
       - name: Check if maintainer edits are enabled

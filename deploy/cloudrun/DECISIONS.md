@@ -112,5 +112,15 @@ Owner: Sean. Format: date · decision · why · rejected alternatives · status.
 - **Rejected:** keeping it on behind Claude's approval prompts (D5 treats sharing tools as off,
   not prompt-gated); a fork patch allowing only "create" (adds fork divergence for a rarely used
   action — revisit if Sean needs it).
-- **Status:** Proposed on the weekly sync branch (first `sync/upstream-2026-11-09`, carried to
-  each later sync branch, now `sync/upstream-2026-11-30`); active once Sean merges and deploys.
+- **Status:** Active. Merged with the 2026-11-30 sync and deployed; verified 2026-12-04 (SEA-240).
+
+### D13 · 2026-12-14 · Keep `draft_gmail_message` on with permanent draft delete (upstream v2.10)
+- **Decision:** leave `draft_gmail_message` on after upstream added `update`, `delete` and `list`
+  actions to it; `delete` permanently deletes a draft (Gmail's `drafts.delete`, no Trash).
+- **Why:** drafts are Sean's own unsent work, the loss is limited to one draft per call, and
+  turning the tool off would also remove drafting. D5's "no permanent Gmail delete" still holds
+  for messages and threads (no `mail.google.com` scope); it no longer holds for drafts, because
+  `gmail.compose` allows deleting them.
+- **Rejected:** turning the tool off (loses drafting); a fork patch removing `delete` (fork
+  divergence for a low-impact action — revisit if a draft is ever lost this way).
+- **Status:** Proposed on `sync/upstream-2026-12-14`; active once Sean merges and deploys.

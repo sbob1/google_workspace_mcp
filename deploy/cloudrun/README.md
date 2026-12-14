@@ -74,7 +74,8 @@ tool has no row here. Background: D5.
 | `get_search_engine_info` | Programmable Search metadata | Not configured |
 
 Still on, deliberately: Apps Script editing (edited code also runs on any triggers Sean already
-set up), Gmail send and filters, Chat send, Calendar invites, Forms publish settings. Keep Claude's
+set up), Gmail send and filters, Gmail draft delete (permanent, drafts only; D13), Chat send,
+Calendar invites, Forms publish settings. Keep Claude's
 approval prompts on for actions that send or publish.
 
 **To turn a tool back on:** remove it from `env.yaml` and run `deploy.sh`. No reconnect needed —

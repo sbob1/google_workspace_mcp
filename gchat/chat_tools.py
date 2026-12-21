@@ -26,6 +26,7 @@ from gchat.chat_helpers import (
     _extract_rich_links,
     _format_search_message_ids,
     _format_space_members,
+    _get_chat_message_json,
     _name_spaces,
     _none_if_blank,
     _none_if_null_sentinel,
@@ -72,6 +73,7 @@ async def list_spaces(
     page_size: int = 100,
     space_type: str = "all",  # "all", "room", "dm"
     space_id: Optional[str] = None,
+    page_token: Optional[str] = None,
 ) -> str:
     """
     Lists Google Chat spaces (rooms and direct messages) accessible to the user,
@@ -81,11 +83,15 @@ async def list_spaces(
         space_id: Space (spaces/X or a bare ID X) whose members to list instead
             of spaces, up to page_size: people, apps and groups with role and
             invite state.
+        page_token: Token for the next page of spaces, taken from a previous
+            response. Keep all other arguments unchanged. Not used with space_id.
 
     Returns:
         str: A formatted list of Google Chat spaces, or of the members of space_id.
+            When more spaces remain, a "Next page token" line is appended.
     """
     space_id = _none_if_blank(space_id)
+    page_token = _none_if_blank(page_token)
     if space_id is not None:
         space_id = _normalize_space_resource_name(space_id)
         logger.info(f"[list_spaces] Members of {space_id}")
@@ -105,13 +111,23 @@ async def list_spaces(
     request_params = {"pageSize": page_size}
     if filter_param:
         request_params["filter"] = filter_param
+    if page_token:
+        request_params["pageToken"] = page_token
 
     response = await asyncio.to_thread(
         chat_service.spaces().list(**request_params).execute
     )
 
     spaces = response.get("spaces", [])
+    next_page_token = response.get("nextPageToken")
     if not spaces:
+        if next_page_token:
+            return (
+                f"No Chat spaces on this page for type '{space_type}', "
+                f"and more pages remain.\nNext page token: {next_page_token}"
+            )
+        if page_token:
+            return f"No more Chat spaces for type '{space_type}'."
         return f"No Chat spaces found for type '{space_type}'."
 
     space_labels = await _name_spaces(
@@ -124,6 +140,8 @@ async def list_spaces(
         space_type_actual = space.get("spaceType", "UNKNOWN")
         output.append(f"- {space_name} (ID: {space_id}, Type: {space_type_actual})")
 
+    if next_page_token:
+        output.append(f"Next page token: {next_page_token}")
     return "\n".join(output)
 
 
@@ -138,7 +156,11 @@ async def list_spaces(
 )
 @require_multiple_services(
     [
-        {"service_type": "chat", "scopes": "chat_read", "param_name": "chat_service"},
+        {
+            "service_type": "chat",
+            "scopes": ["chat_read", "chat_spaces_readonly"],
+            "param_name": "chat_service",
+        },
         {
             "service_type": "people",
             "scopes": "contacts_read",
@@ -156,9 +178,10 @@ async def get_messages(
     order_by: str = "createTime desc",
     message_filter: Optional[str] = None,
     page_token: Optional[str] = None,
+    message_id: Optional[str] = None,
 ) -> str:
     """
-    Retrieves messages from a Google Chat space.
+    Lists Chat messages, or retrieves one message as JSON including cards and buttons.
 
     Args:
         message_filter: Optional filter string using the Chat API filter syntax.
@@ -168,12 +191,17 @@ async def get_messages(
                           'createTime > "2026-03-18T00:00:00-03:00" AND createTime < "2026-03-19T00:00:00-03:00"'
                           'thread.name = spaces/X/threads/Y'
         page_token: Token for the next page, taken from a previous response. Keep all other arguments unchanged.
+        message_id: Full resource name (spaces/X/messages/Y) in space_id. If set,
+                    returns that one message as JSON and ignores the listing options.
 
     Returns:
-        str: Formatted messages from the specified space. When more messages
-            remain, a "Next page token" line is appended.
+        str: A single message as JSON when message_id is provided; otherwise,
+            formatted messages with a next page token when more messages remain.
     """
     space_id = _normalize_space_resource_name(space_id)
+    message_id = _none_if_blank(message_id)
+    if message_id is not None:
+        return await _get_chat_message_json(chat_service, space_id, message_id)
     logger.info(f"[get_messages] Space ID: '{space_id}' for user '{user_google_email}'")
 
     # Get space info first
@@ -387,7 +415,11 @@ async def send_message(
 )
 @require_multiple_services(
     [
-        {"service_type": "chat", "scopes": "chat_read", "param_name": "chat_service"},
+        {
+            "service_type": "chat",
+            "scopes": ["chat_read", "chat_spaces_readonly"],
+            "param_name": "chat_service",
+        },
         {
             "service_type": "people",
             "scopes": "contacts_read",

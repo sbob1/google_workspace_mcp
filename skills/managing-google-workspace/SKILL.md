@@ -57,6 +57,13 @@ Direct the user to edit `~/.claude/settings.local.json` themselves (this file is
 
 If `settings.local.json` already exists, they should merge into the existing `env` object, not replace it. These env vars are inherited by all MCP servers and CLI processes that Claude Code spawns.
 
+Outside Claude Code, the same two values go in that client's own settings, entered by the user:
+- **Antigravity**: `/plugin` or Customizations, then the workspace-mcp plugin's credentials
+- **Cursor**: the plugin's variables in Cursor settings
+- **Gemini CLI**: `gemini extensions config google-workspace-mcp`
+
+The running server keeps the values it started with, so have the user restart the client session before authenticating.
+
 ### 3. Authenticate
 - **MCP mode**: call `start_google_auth` to open the browser OAuth flow
 - **CLI mode**: run any tool -- the first invocation opens the OAuth flow
@@ -75,12 +82,15 @@ For server options, transport, auth modes, tool filtering, and deployment: [refe
 | Task | Tool |
 |------|------|
 | Search/find emails | `search_gmail_messages` |
+| Search conversations (one result per thread) | `search_gmail_messages` (`group_by_thread`) |
 | Read one email, or page a long body | `get_gmail_message_content` (`page_offset`, `page_size`, `expected_sha256`) |
 | Read multiple emails | `get_gmail_messages_content_batch` |
 | Read a thread | `get_gmail_thread_content` |
 | Read multiple threads | `get_gmail_threads_content_batch` |
 | Send email (new or reply) | `send_gmail_message` |
+| Send a reviewed draft as-is | `send_gmail_message` (`draft_id`) |
 | Create draft | `draft_gmail_message` |
+| Revise, delete, or list drafts | `draft_gmail_message` (`action`) |
 | Download attachment | `get_gmail_attachment_content` |
 | Add/remove labels (one) | `modify_gmail_message_labels` |
 | Add/remove labels (batch) | `batch_modify_gmail_message_labels` |
@@ -162,6 +172,7 @@ For parameters: [references/docs.md](references/docs.md)
 |------|------|
 | Read cell values | `read_sheet_values` |
 | Write/append/clear values | `modify_sheet_values` |
+| Append rows below existing data | `modify_sheet_values` (`append`) |
 | Insert smart chips | `modify_sheet_values` (`chips`) |
 | Copy/paste a range with formulas and formatting | `modify_sheet_values` (`source_range`) |
 | Load rows from a local CSV/TSV file into an existing sheet | `modify_sheet_values` (`file_path`) |
@@ -241,9 +252,10 @@ For parameters: [references/contacts.md](references/contacts.md)
 
 | Task | Tool |
 |------|------|
-| List spaces | `list_spaces` |
+| List spaces | `list_spaces` (`page_token`) |
 | List a space's members | `list_spaces` (`space_id`) |
 | Get messages | `get_messages` |
+| Read a message's cards or buttons | `get_messages` (`message_id`) |
 | Search messages | `search_messages` |
 | Send message | `send_message` |
 | Edit a message already sent | `send_message` (`message_name`) |

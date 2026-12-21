@@ -7,7 +7,7 @@ MCP tools for Google Chat spaces, messages, reactions, and attachments. All tool
 ## Spaces
 
 ### list_spaces
-Lists Google Chat spaces (rooms and direct messages) accessible to the user, or the members of one space.
+Lists one page of Google Chat spaces (rooms and direct messages) accessible to the user, or the members of one space; use the `Next page token` from the response as `page_token` to retrieve more spaces.
 
 | Parameter | Type | Required | Default | Notes |
 |-----------|------|----------|---------|-------|
@@ -15,6 +15,7 @@ Lists Google Chat spaces (rooms and direct messages) accessible to the user, or 
 | page_size | integer | no | 100 | |
 | space_type | string | no | "all" | |
 | space_id | string | no | | List this space's members instead: people, apps and groups, with role and pending invites; at most `page_size` are shown. Needs `chat.memberships.readonly` (in the default Chat scopes; not available in service-account mode) |
+| page_token | string | no | | Token from a previous response's `Next page token`. Keep all other parameters unchanged between pages. Not used with `space_id` |
 
 ---
 
@@ -31,6 +32,7 @@ Retrieves one page of messages from a Google Chat space; use the `Next page toke
 | order_by | string | no | "createTime desc" | |
 | message_filter | string | no | | Chat API filter on `createTime` and `thread.name`, e.g. `createTime > "2026-03-18T00:00:00Z"` or `thread.name = spaces/X/threads/Y` |
 | page_token | string | no | | Token from a previous response's `Next page token`. Keep all other parameters unchanged between pages |
+| message_id | string | no | | Full message resource name (e.g. `spaces/X/messages/Y`) from the same space. Returns that one message as JSON, including any cards and buttons, instead of listing messages; listing parameters are ignored |
 
 ### search_messages
 Searches for messages in Google Chat spaces by text content and/or time range.

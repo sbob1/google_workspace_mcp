@@ -38,6 +38,7 @@ from core.utils import (
     GOOGLE_API_WRITE_RETRIES,
     NotARegularFileError,
     UserInputError,
+    is_rate_limit_or_quota_error,
     local_file_access_enabled,
     open_validated_file,
 )
@@ -95,6 +96,21 @@ def list_all_permissions(service, file_id: str) -> List[Dict[str, Any]]:
         if not page_token:
             break
     return permissions
+
+
+async def visible_permissions(
+    service: Any, file_id: str, file_metadata: Dict[str, Any]
+) -> Optional[List[Dict[str, Any]]]:
+    """Return the file's permissions, or None when Drive hides them from the caller."""
+    if not file_metadata.get("driveId"):
+        return file_metadata.get("permissions")
+    try:
+        return await asyncio.to_thread(list_all_permissions, service, file_id)
+    except HttpError as e:
+        if e.resp.status != 403 or is_rate_limit_or_quota_error(e):
+            raise
+        logger.info(f"Could not list permissions for {file_id}: HTTP 403")
+        return None
 
 
 def derive_shared_state(
@@ -302,7 +318,9 @@ def normalize_drive_query_v2_compat(query: str) -> str:
 
 # Precompiled regex patterns for Drive query detection
 DRIVE_QUERY_PATTERNS = [
-    re.compile(r'\b\w+\s*(=|!=|>|<)\s*[\'"].*?[\'"]', re.IGNORECASE),  # field = 'value'
+    re.compile(
+        r'\b\w+\s*(=|!=|[<>]=?)\s*[\'"].*?[\'"]', re.IGNORECASE
+    ),  # field = 'value'
     re.compile(r"\b\w+\s*(=|!=|>|<)\s*\d+", re.IGNORECASE),  # field = number
     re.compile(r"\bcontains\b", re.IGNORECASE),  # contains operator
     re.compile(r"\bin\s+parents\b", re.IGNORECASE),  # in parents
@@ -312,6 +330,11 @@ DRIVE_QUERY_PATTERNS = [
     re.compile(
         r'[\'"][^\'"]+[\'"]\s+in\s+parents', re.IGNORECASE
     ),  # 'parentId' in parents
+    re.compile(
+        rf"(?:^|\(|\b(?:and|or|not)\s)\s*(?:{QUERY_STRING_LITERAL_PATTERN.pattern})"
+        r"\s+in\s+(?:owners|writers|readers)\s*(?:$|\)|\b(?:and|or)\b)",
+        re.IGNORECASE,
+    ),  # 'me' in owners as a whole clause
     re.compile(r"\bfullText\s+contains\b", re.IGNORECASE),  # fullText contains
     re.compile(r"\bname\s*(=|contains)\b", re.IGNORECASE),  # name = or name contains
     re.compile(r"\bmimeType\s*(=|!=)\b", re.IGNORECASE),  # mimeType operators
@@ -613,14 +636,16 @@ async def place_created_file_in_folder(
     file_id: str,
     folder_id: str,
     tool_name: str = "place_created_file_in_folder",
-) -> str:
+) -> None:
     """
     Authenticate Drive on demand, then run ``place_file_in_folder``.
 
     Kept off the calling tool's decorator so the ``folder_id="root"`` default
     needs no Drive scope (and no full-Drive scope under domain-wide delegation).
+    Returns nothing on success; the decorator returns a message when the
+    Drive scope is missing.
     """
-    return await place_file_in_folder(service, file_id, folder_id, tool_name=tool_name)
+    await place_file_in_folder(service, file_id, folder_id, tool_name=tool_name)
 
 
 async def move_new_file_to_folder(
@@ -638,20 +663,22 @@ async def move_new_file_to_folder(
     if not folder_id or folder_id == "root":
         return ""
     try:
-        await place_created_file_in_folder(
+        error = await place_created_file_in_folder(
             user_google_email=user_google_email,
             file_id=file_id,
             folder_id=folder_id,
             tool_name=tool_name,
         )
     except Exception as e:
+        error = e
+    if error:
         logger.warning(
             f"[{tool_name}] Created file {file_id} but could not move it into "
-            f"folder '{folder_id}': {e}"
+            f"folder '{folder_id}': {error}"
         )
         return (
             f" WARNING: left in My Drive root - could not move it into folder "
-            f"'{folder_id}': {e}"
+            f"'{folder_id}': {error}"
         )
     return f" Placed in folder '{folder_id}'."
 
@@ -1580,6 +1607,14 @@ async def _list_shared_drives_impl(
     return "\n".join(parts)
 
 
+def _import_title(file_name: str) -> str:
+    """Drop a trailing file extension; keep other dots and any slashes."""
+    base, _, ext = file_name.rpartition(".")
+    if base and ext.isalnum() and not ext.isdigit():
+        return base
+    return file_name
+
+
 async def _import_with_conversion(
     service,
     *,
@@ -1648,7 +1683,7 @@ async def _import_with_conversion(
             raise ValueError(
                 f"Unsupported source_format: '{source_format}'. Supported: {supported}."
             )
-        doc_name = Path(file_name).stem if Path(file_name).suffix else file_name
+        doc_name = _import_title(file_name)
         # body.mimeType is the Google Apps target; the PUT carries the source type,
         # so Drive converts exactly as it does for an inline import.
         upload_url = await initiate_resumable_upload_session(
@@ -1683,7 +1718,7 @@ async def _import_with_conversion(
     )
 
     # Clean up file name (remove extension since it becomes a Google Apps file)
-    doc_name = Path(file_name).stem if Path(file_name).suffix else file_name
+    doc_name = _import_title(file_name)
 
     # Resolve folder
     resolved_folder_id = await resolve_folder_id(service, folder_id)
@@ -1736,3 +1771,16 @@ async def _import_with_conversion(
 
     logger.info(f"[{tool_name}] Success. Link: {link}")
     return confirmation
+
+
+def base64_block_for_file(path: Path, max_bytes: int) -> List[str]:
+    """The file as standard base64 result lines, or a note if over max_bytes."""
+    size = path.stat().st_size
+    if size > max_bytes:
+        return [
+            f"\n⚠️ Base64 content omitted: {size} bytes is over the "
+            f"{max_bytes}-byte inline limit (WORKSPACE_MCP_STATELESS_INLINE_MAX_BYTES, "
+            "or WORKSPACE_MCP_MAX_FILE_BYTES if lower)."
+        ]
+    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    return [f"\n📦 Base64 content ({len(encoded)} chars, standard base64):", encoded]

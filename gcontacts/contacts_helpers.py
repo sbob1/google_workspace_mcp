@@ -10,6 +10,7 @@ import asyncio
 import base64
 import binascii
 import datetime
+import json
 import logging
 import re
 from typing import Any, Dict, List, Optional
@@ -28,6 +29,27 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PERSON_FIELDS = "names,nicknames,emailAddresses,phoneNumbers,organizations"
 OTHER_CONTACT_FIELDS = "names,emailAddresses,phoneNumbers"
+
+# Every person field the People API returns, for raw reads.
+ALL_PERSON_FIELDS = (
+    "addresses,ageRanges,biographies,birthdays,calendarUrls,clientData,"
+    "coverPhotos,emailAddresses,events,externalIds,genders,imClients,interests,"
+    "locales,locations,memberships,metadata,miscKeywords,names,nicknames,"
+    "occupations,organizations,phoneNumbers,photos,relations,sipAddresses,"
+    "skills,urls,userDefined"
+)
+
+# The person fields createContact and updateContact accept (updatePersonFields).
+WRITABLE_PERSON_FIELDS = frozenset(
+    (
+        "addresses,biographies,birthdays,calendarUrls,clientData,emailAddresses,"
+        "events,externalIds,genders,imClients,interests,locales,locations,"
+        "miscKeywords,names,nicknames,occupations,organizations,phoneNumbers,"
+        "relations,sipAddresses,urls,userDefined"
+    ).split(",")
+)
+
+_PERSON_IDENTITY_FIELDS = frozenset(("resourceName", "etag", "metadata"))
 
 
 def _resource_name(value: str, collection: str, label: str) -> str:
@@ -153,6 +175,45 @@ def _search_request(service: Any, source: str, **params: Any) -> Any:
     if source == "other":
         return service.otherContacts().search(**params)
     return service.people().searchContacts(**params)
+
+
+def _raw_person_fields(person: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Validate a raw People API person given for a write; return its fields."""
+    if person is None:
+        return {}
+    if not isinstance(person, dict):
+        raise UserInputError("person must be an object of People API person fields.")
+    fields = {k: v for k, v in person.items() if k not in _PERSON_IDENTITY_FIELDS}
+    unknown = sorted(set(fields) - WRITABLE_PERSON_FIELDS)
+    if unknown:
+        raise UserInputError(
+            f"person fields that cannot be written: {', '.join(unknown)}. "
+            f"Writable fields: {', '.join(sorted(WRITABLE_PERSON_FIELDS))}."
+        )
+    for key, value in fields.items():
+        if not isinstance(value, list):
+            raise UserInputError(
+                f"person.{key} must be a list, as the People API stores it."
+            )
+    return fields
+
+
+def _combine_person_body(
+    body: Dict[str, Any], raw_fields: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Add raw person fields to a body built from the named parameters."""
+    overlap = sorted(set(body) & set(raw_fields))
+    if overlap:
+        raise UserInputError(
+            f"{', '.join(overlap)} given both in person and through named "
+            "parameters; set each field one way."
+        )
+    return {**body, **raw_fields}
+
+
+def _format_raw(data: Dict[str, Any]) -> str:
+    """Render People API data as JSON, keeping non-Latin text readable."""
+    return json.dumps(data, ensure_ascii=False, indent=2)
 
 
 async def _list_contacts(
@@ -492,30 +553,25 @@ def _merge_phones(
         Merged phone list.
     """
 
-    def phone_key(phone: Dict[str, Any]) -> str:
-        return _normalize_phone(phone.get("canonicalForm") or phone.get("value", ""))
+    def phone_keys(phone: Dict[str, Any]) -> set[str]:
+        raws = (phone.get(field) or "" for field in ("canonicalForm", "value"))
+        return {_normalize_phone(raw) or raw.strip().lower() for raw in raws} - {""}
 
     if mode == "replace":
         return new_phones
     if mode == "remove":
-        remove_normalized = {
-            _normalize_phone(p["value"]) for p in new_phones if p.get("value")
-        }
-        return [
-            p
-            for p in existing
-            if _normalize_phone(p.get("value", "")) not in remove_normalized
-        ]
+        remove_keys = {key for p in new_phones for key in phone_keys(p)}
+        return [p for p in existing if not phone_keys(p) & remove_keys]
     # merge: add new entries that don't already exist (dedup by canonicalForm or normalized value)
     result = list(existing)
-    existing_keys = set()
+    existing_keys: set[str] = set()
     for p in existing:
-        existing_keys.add(phone_key(p))
+        existing_keys |= phone_keys(p)
     for p in new_phones:
-        canonical = phone_key(p)
-        if canonical not in existing_keys:
+        keys = phone_keys(p)
+        if not keys & existing_keys:
             result.append(p)
-            existing_keys.add(canonical)
+            existing_keys |= keys
     return result
 
 
